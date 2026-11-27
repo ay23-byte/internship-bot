@@ -1,0 +1,63 @@
+From: ayush9838502403@gmail.com
+To: wistaria@phys.s.u-tokyo.ac.jp
+Subject: Summer 2027 Research Internship Inquiry =?utf-8?b?4oCT?=
+ Computational physics; condensed-matter theory; Monte Carlo; tensor networks;
+ quantum criticality; strongly correlated quantum many-body systems;
+ simulation algorithms.
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+Dear Professor Todo,
+
+My name is Ayush Kumar Prajapati, and I am currently a third-year B.Tech. stu=
+dent in Engineering Physics at the National Institute of Technology Hamirpur,=
+ India. I am writing to express my interest in joining your research group as=
+ a summer research intern in 2027.
+
+My research interests lie in computational condensed matter physics, quantum =
+many-body systems, quantum materials, and numerical methods. I have been part=
+icularly interested in your group's research on Stochastic approximation anal=
+ysis of dynamical quantum critical phenomena in long-range transverse-field I=
+sing chain (Sora Shiratani and Synge Todo, Physical Review E 110, 064106, 202=
+4)., which closely connects with my academic interests.
+
+Through my independent computational projects, I have gained experience in Py=
+thon, NumPy, SciPy, and scientific computing. Some of my recent work includes:
+
+- **Machine Learning for Quantum Materials:** Analyzed 93,902 materials from =
+the JARVIS-DFT dataset and developed Random Forest models for band-gap predic=
+tion, achieving an R=C2=B2 of 0.73.
+- **Transverse-Field Ising Model:** Implemented exact diagonalization of the =
+many-body Hamiltonian to investigate energy spectra, energy gaps, magnetizati=
+on, and spin-spin correlations.
+- **Quantum Mechanics Solver:** Developed finite-difference numerical solvers=
+ for the Schr=C3=B6dinger equation and performed systematic grid-convergence =
+analysis.
+- **Quantum Tunneling:** Simulated symmetric double-well potentials and inves=
+tigated tunneling behavior and energy splitting.
+
+Your transverse-field Ising exact-diagonalization simulator is a particularly=
+ relevant starting point for his group's work on quantum spin systems, quantu=
+m criticality and numerical simulation methods.
+
+I would be grateful for the opportunity to contribute to your group's ongoing=
+ research and further develop my computational and theoretical physics skills=
+ under your guidance.
+
+May I ask whether you are considering undergraduate research interns for Summ=
+er 2027? I would be happy to share further information or discuss potential r=
+esearch directions.
+
+I have attached my CV for your consideration.
+
+Thank you for your time and consideration. I look forward to hearing from you.
+
+Best regards,
+
+Ayush Kumar Prajapati
+B.Tech. Engineering Physics (Third Year)
+National Institute of Technology Hamirpur, India
+Email: ayush9838502403@gmail.com
+GitHub: https://github.com/ay23-byte
+LinkedIn: https://linkedin.com/in/ayush-prajapati-63a993314/
