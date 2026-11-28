@@ -7,7 +7,6 @@ import re
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
-from typing import Iterable
 
 try:
     from dotenv import load_dotenv
@@ -94,9 +93,8 @@ def build_email(row: dict[str, str], sender: str, cv_path: Path) -> EmailMessage
     email = row["Email"]
     # Keep the salutation conservative for multi-part names and avoid guessing a title.
     last_name = name.split()[-1]
-    focus = row["research_focus"].strip().rstrip(".")
-    paper = row["paper_to_reference"].strip()
-    why = row["why_this_professor"].strip()
+    paper = row["paper_to_reference"].strip().rstrip(". ")
+    why = row["why_this_professor"].strip().rstrip(". ")
     subject = "Summer 2027 Undergraduate Research Internship – Computational Physics"
 
     body = f"""Dear Professor {last_name},
