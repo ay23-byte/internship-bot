@@ -7,16 +7,24 @@ import os
 import smtplib
 import ssl
 import time
+from email.message import Message
 from pathlib import Path
 
 from internship_bot import (
-    DEFAULT_CSV, DEFAULT_CV, DEFAULT_LOG, ContactValidationError, append_log, build_email,
-    load_contacts, read_sent_addresses, sender_address, app_password,
+    DEFAULT_CSV, DEFAULT_CV, DEFAULT_LOG, ContactValidationError,
+    app_password, append_log, build_email, load_contacts,
+    read_sent_addresses, sender_address,
 )
 
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
-DEFAULT_ALREADY_CONTACTED = {"ryotaro.arita", "naoki.kawashima"}
+DEFAULT_ALREADY_CONTACTED = {"ryotaro.arita", "kawashima"}
+
+
+def is_previously_contacted(address: str) -> bool:
+    """Match exclusions against the email local-part, case-insensitively."""
+    local_part = address.strip().casefold().rpartition("@")[0]
+    return local_part in DEFAULT_ALREADY_CONTACTED
 
 
 def parse_args() -> argparse.Namespace:
@@ -26,53 +34,78 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--log", type=Path, default=DEFAULT_LOG)
     parser.add_argument("--delay", type=float, default=8.0)
     parser.add_argument("--send", action="store_true", help="Enable actual SMTP delivery.")
-    parser.add_argument("--confirm-send", action="store_true", help="Confirm that every email was reviewed.")
+    parser.add_argument("--confirm-send", action="store_true", help="Confirm all previews were reviewed.")
     parser.add_argument("--include-previously-contacted", action="store_true")
     return parser.parse_args()
+
+
+def get_plain_text_body(message: Message) -> str:
+    """Safely extract plain text from simple and multipart MIME messages."""
+    if message.is_multipart():
+        body = message.get_body(preferencelist=("plain",))
+        if body is None:
+            return "[No plain-text body found]"
+        content = body.get_content()
+    else:
+        content = message.get_content()
+    return content if isinstance(content, str) else str(content)
+
+
+def attachment_names(message: Message) -> list[str]:
+    return [
+        filename
+        for part in message.iter_attachments()
+        if (filename := part.get_filename())
+    ]
 
 
 def main() -> int:
     args = parse_args()
     if args.delay < 0:
         raise SystemExit("--delay cannot be negative.")
+    if args.confirm_send and not args.send:
+        raise SystemExit("--confirm-send requires --send.")
 
     rows = load_contacts(args.csv)
     sender = sender_address() if args.send else os.getenv("EMAIL_ADDRESS", "your-address@gmail.com")
     already_sent = read_sent_addresses(args.log)
-    sent_or_skipped = 0
+    skipped = 0
     eligible = []
 
     for row in rows:
-        address = row["Email"].casefold()
+        address = row["Email"].strip()
+        normalized_address = address.casefold()
         name = row["Professor Name"]
-        if address in already_sent:
+
+        if normalized_address in already_sent:
             print(f"SKIP (already logged as sent): {name} <{address}>")
-            sent_or_skipped += 1
+            skipped += 1
             continue
-        if (not args.include_previously_contacted
-                and any(name.casefold().startswith(prefix) for prefix in DEFAULT_ALREADY_CONTACTED)):
-            print(f"SKIP (configured as previously contacted): {name}")
-            sent_or_skipped += 1
+        if not args.include_previously_contacted and is_previously_contacted(address):
+            print(f"SKIP (configured as previously contacted): {name} <{address}>")
+            skipped += 1
             continue
-        # Building the message validates the paper citation and requires the CV.
+
         try:
             message = build_email(row, sender, args.cv)
-        except ContactValidationError as exc:
-            print(f"BLOCKED (contact needs correction): {exc}")
-            sent_or_skipped += 1
+        except (ContactValidationError, FileNotFoundError) as exc:
+            print(f"BLOCKED (contact or attachment needs correction): {exc}")
+            skipped += 1
             continue
+
         print(f"\n--- PREVIEW: {name} <{address}> ---")
         print(f"Subject: {message['Subject']}")
-        print(message.get_content())
+        print(get_plain_text_body(message))
+        names = attachment_names(message)
+        print("Attachments: " + (", ".join(names) if names else "None"))
         eligible.append((row, message))
 
     if not args.send:
-        print(f"\nDRY RUN ONLY: {len(eligible)} email(s) prepared; {sent_or_skipped} skipped. Nothing was sent.")
-        print("Review the previews, then use --send --confirm-send to deliver.")
+        print(f"\nDRY RUN ONLY: {len(eligible)} email(s) prepared; {skipped} skipped/blocked. Nothing was sent.")
+        print("Review all previews before using --send --confirm-send.")
         return 0
-
     if not args.confirm_send:
-        raise SystemExit("Refusing to send: add --confirm-send after reviewing every preview.")
+        raise SystemExit("Refusing to send: review every preview, then add --confirm-send.")
     if not eligible:
         print("No eligible emails to send.")
         return 0
