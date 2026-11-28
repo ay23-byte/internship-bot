@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import smtplib
 import ssl
 import time
@@ -36,7 +37,7 @@ def main() -> int:
         raise SystemExit("--delay cannot be negative.")
 
     rows = load_contacts(args.csv)
-    sender = sender_address() if args.send else __import__("os")..getenv("EMAIL_ADDRESS", "your-address@gmail.com")
+    sender = sender_address() if args.send else os.getenv("EMAIL_ADDRESS", "your-address@gmail.com")
     already_sent = read_sent_addresses(args.log)
     sent_or_skipped = 0
     eligible = []
