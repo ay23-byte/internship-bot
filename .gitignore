@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+email_send_log.csv
+eml_output/
+output/
+Ayush_researh_cv.pdf
+Ayush_research_cv.pdf
+*.eml
