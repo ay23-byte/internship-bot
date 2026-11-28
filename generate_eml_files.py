@@ -4,7 +4,7 @@ import argparse
 from email.generator import BytesGenerator
 from pathlib import Path
 
-from internship_bot import DEFAULT_CSV, DEFAULT_CV, DEFAULT_OUTPUT, load_contacts, build_email
+from internship_bot import (DEFAULT_CSV, DEFAULT_CV, DEFAULT_OUTPUT, ContactValidationError, load_contacts, build_email)
 
 
 def main() -> int:
@@ -28,7 +28,11 @@ def main() -> int:
         ):
             print(f"SKIP (configured as previously contacted): {name}")
             continue
-        message = build_email(row, sender, args.cv)
+        try:
+            message = build_email(row, sender, args.cv)
+        except ContactValidationError as exc:
+            print(f"BLOCKED (contact needs correction): {exc}")
+            continue
         safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in name).strip("_")
         output_path = args.output / f"{safe_name}.eml"
         with output_path.open("wb") as handle:
