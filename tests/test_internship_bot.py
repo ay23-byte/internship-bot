@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from internship_bot import (
+from send_internship_emails import get_plain_text_body, is_previously_contacted\n\nfrom internship_bot import (
     ContactValidationError,
     build_email,
     load_contacts,
@@ -55,7 +55,7 @@ class InternshipBotTests(unittest.TestCase):
             message = build_email(VALID_ROW, "student@gmail.com", cv)
             self.assertEqual(message["To"], VALID_ROW["Email"])
             self.assertIn("Summer 2027", message["Subject"])
-            self.assertTrue(message.is_multipart())
+            self.assertTrue(message.is_multipart())\n            self.assertNotIn("2024)..", get_plain_text_body(message))
 
 
 if __name__ == "__main__":
