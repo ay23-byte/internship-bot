@@ -55,7 +55,12 @@ def main() -> int:
             sent_or_skipped += 1
             continue
         # Building the message validates the paper citation and requires the CV.
-        message = build_email(row, sender, args.cv)
+        try:
+            message = build_email(row, sender, args.cv)
+        except ContactValidationError as exc:
+            print(f"BLOCKED (contact needs correction): {exc}")
+            sent_or_skipped += 1
+            continue
         print(f"\n--- PREVIEW: {name} <{address}> ---")
         print(f"Subject: {message['Subject']}")
         print(message.get_content())
