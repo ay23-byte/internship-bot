@@ -11,24 +11,20 @@ from email.message import Message
 from pathlib import Path
 
 from internship_bot import (
-    DEFAULT_CSV,
-    DEFAULT_CV,
-    DEFAULT_LOG,
-    ContactValidationError,
-    app_password,
-    append_log,
-    build_email,
-    load_contacts,
-    read_sent_addresses,
-    sender_address,
+    DEFAULT_CSV, DEFAULT_CV, DEFAULT_LOG, ContactValidationError,
+    app_password, append_log, build_email, load_contacts,
+    read_sent_addresses, sender_address,
 )
 
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
-
-# Compare against the email local-part, not the professor's display name.
-# These two contacts were previously marked as contacted.
 DEFAULT_ALREADY_CONTACTED = {"ryotaro.arita", "kawashima"}
+
+
+def is_previously_contacted(address: str) -> bool:
+    """Match exclusions against the email local-part, case-insensitively."""
+    local_part = address.strip().casefold().rpartition("@")[0]
+    return local_part in DEFAULT_ALREADY_CONTACTED
 
 
 def parse_args() -> argparse.Namespace:
@@ -38,40 +34,29 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--log", type=Path, default=DEFAULT_LOG)
     parser.add_argument("--delay", type=float, default=8.0)
     parser.add_argument("--send", action="store_true", help="Enable actual SMTP delivery.")
-    parser.add_argument(
-        "--confirm-send",
-        action="store_true",
-        help="Confirm that every recipient and message has been reviewed.",
-    )
-    parser.add_argument(
-        "--include-previously-contacted",
-        action="store_true",
-        help="Include the two contacts excluded by default.",
-    )
+    parser.add_argument("--confirm-send", action="store_true", help="Confirm all previews were reviewed.")
+    parser.add_argument("--include-previously-contacted", action="store_true")
     return parser.parse_args()
 
 
 def get_plain_text_body(message: Message) -> str:
-    """Safely extract the plain-text body from simple or multipart messages."""
+    """Safely extract plain text from simple and multipart MIME messages."""
     if message.is_multipart():
         body = message.get_body(preferencelist=("plain",))
         if body is None:
             return "[No plain-text body found]"
         content = body.get_content()
-        return content if isinstance(content, str) else str(content)
-
-    content = message.get_content()
+    else:
+        content = message.get_content()
     return content if isinstance(content, str) else str(content)
 
 
 def attachment_names(message: Message) -> list[str]:
-    """Return attachment filenames without reading or printing binary payloads."""
-    names = []
-    for part in message.iter_attachments():
-        filename = part.get_filename()
-        if filename:
-            names.append(filename)
-    return names
+    return [
+        filename
+        for part in message.iter_attachments()
+        if (filename := part.get_filename())
+    ]
 
 
 def main() -> int:
@@ -82,11 +67,7 @@ def main() -> int:
         raise SystemExit("--confirm-send requires --send.")
 
     rows = load_contacts(args.csv)
-    sender = (
-        sender_address()
-        if args.send
-        else os.getenv("EMAIL_ADDRESS", "your-address@gmail.com")
-    )
+    sender = sender_address() if args.send else os.getenv("EMAIL_ADDRESS", "your-address@gmail.com")
     already_sent = read_sent_addresses(args.log)
     skipped = 0
     eligible = []
@@ -94,18 +75,13 @@ def main() -> int:
     for row in rows:
         address = row["Email"].strip()
         normalized_address = address.casefold()
-        local_part = normalized_address.rpartition("@")[0]
         name = row["Professor Name"]
 
         if normalized_address in already_sent:
             print(f"SKIP (already logged as sent): {name} <{address}>")
             skipped += 1
             continue
-
-        if (
-            not args.include_previously_contacted
-            and local_part in DEFAULT_ALREADY_CONTACTED
-        ):
+        if not args.include_previously_contacted and is_previously_contacted(address):
             print(f"SKIP (configured as previously contacted): {name} <{address}>")
             skipped += 1
             continue
@@ -125,27 +101,18 @@ def main() -> int:
         eligible.append((row, message))
 
     if not args.send:
-        print(
-            f"\nDRY RUN ONLY: {len(eligible)} email(s) prepared; "
-            f"{skipped} skipped/blocked. Nothing was sent."
-        )
+        print(f"\nDRY RUN ONLY: {len(eligible)} email(s) prepared; {skipped} skipped/blocked. Nothing was sent.")
         print("Review all previews before using --send --confirm-send.")
         return 0
-
     if not args.confirm_send:
-        raise SystemExit(
-            "Refusing to send: review every preview, then add --confirm-send."
-        )
-
+        raise SystemExit("Refusing to send: review every preview, then add --confirm-send.")
     if not eligible:
         print("No eligible emails to send.")
         return 0
 
     password = app_password()
     context = ssl.create_default_context()
-    with smtplib.SMTP_SSL(
-        SMTP_HOST, SMTP_PORT, context=context, timeout=30
-    ) as server:
+    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=context, timeout=30) as server:
         server.login(sender, password)
         print("Gmail SMTP authentication successful.")
         for index, (row, message) in enumerate(eligible):
