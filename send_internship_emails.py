@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from internship_bot import (
-    DEFAULT_CSV, DEFAULT_CV, DEFAULT_LOG, append_log, build_email,
+    DEFAULT_CSV, DEFAULT_CV, DEFAULT_LOG, ContactValidationError, append_log, build_email,
     load_contacts, read_sent_addresses, sender_address, app_password,
 )
 
