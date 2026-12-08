@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from contextlib import contextmanager
 import os
 import re
 from datetime import datetime, timezone
@@ -28,6 +29,12 @@ PLACEHOLDER_PATTERNS = (
     r"\bto be added\b", r"\bTODO\b", r"\bTBD\b",
 )
 LOG_FIELDS = ["timestamp_utc", "professor_name", "email", "status", "details"]
+DEFAULT_ALREADY_CONTACTED = {"ryotaro.arita", "kawashima"}
+
+
+def is_previously_contacted(address: str) -> bool:
+    """Match the historical exclusions against the email local-part."""
+    return address.strip().casefold().rpartition("@")[0] in DEFAULT_ALREADY_CONTACTED
 
 
 class ContactValidationError(ValueError):
@@ -54,7 +61,7 @@ def load_contacts(csv_path: Path) -> list[dict[str, str]]:
                 raise ContactValidationError(
                     f"Row {line_number}: professor name and email are required."
                 )
-            if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address):
+            if not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", address):
                 raise ContactValidationError(
                     f"Row {line_number}: invalid email address for {name}: {address}"
                 )
@@ -101,7 +108,7 @@ def build_email(row: dict[str, str], sender: str, cv_path: Path) -> EmailMessage
 
 My name is Ayush Kumar Prajapati, and I am a B.Tech. student in Engineering Physics at the National Institute of Technology Hamirpur, India. I am writing to ask whether you might consider an undergraduate research intern in your group for Summer 2027.
 
-My interests include computational condensed-matter physics, quantum many-body systems, quantum materials, and numerical methods. I was interested to read about your work on {paper}. {why}
+My interests include computational condensed-matter physics, quantum many-body systems, quantum materials, and numerical methods. I was interested to read about your work on {paper}. {why}.
 
 My recent independent projects include:
 - Machine learning for quantum materials: analyzed 93,902 entries from the JARVIS-DFT dataset and trained a Random Forest band-gap model (R² = 0.73).
@@ -139,14 +146,41 @@ LinkedIn: https://linkedin.com/in/ayush-prajapati-63a993314/
 
 
 def read_sent_addresses(log_path: Path) -> set[str]:
-    if not log_path.is_file():
+    """Block all attempted recipients, including ambiguous and historical failures.
+
+    A failed SMTP call or a crash can happen after delivery. Never retry these
+    automatically; reconciliation must be a deliberate manual action.
+    """
+    if not log_path.exists():
         return set()
     with log_path.open("r", newline="", encoding="utf-8-sig") as handle:
-        return {
-            (row.get("email") or "").strip().casefold()
-            for row in csv.DictReader(handle)
-            if (row.get("status") or "").strip().casefold() == "sent"
-        }
+        reader = csv.DictReader(handle, strict=True)
+        if not reader.fieldnames or not set(LOG_FIELDS).issubset(reader.fieldnames):
+            raise ContactValidationError(f"Invalid sending log headers: {log_path}")
+        addresses = set()
+        for line, row in enumerate(reader, start=2):
+            address = (row.get("email") or "").strip().casefold()
+            status = (row.get("status") or "").strip().casefold()
+            if (not address or status not in {"sent", "pending", "uncertain", "failed"}
+                    or None in row or any(row.get(field) is None for field in LOG_FIELDS)):
+                raise ContactValidationError(f"Invalid sending log entry at line {line}: {log_path}")
+            addresses.add(address)
+        return addresses
+
+
+@contextmanager
+def sending_lock(log_path: Path):
+    """Serialize sends using the same log; fail closed if a lock remains."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = log_path.with_name(log_path.name + ".lock")
+    try:
+        lock_path.mkdir()
+    except FileExistsError:
+        raise RuntimeError(f"Sending is locked: {lock_path}. Check for a running sender before removing the lock.")
+    try:
+        yield
+    finally:
+        lock_path.rmdir()
 
 
 def append_log(log_path: Path, name: str, email: str, status: str, details: str = "") -> None:
@@ -160,6 +194,8 @@ def append_log(log_path: Path, name: str, email: str, status: str, details: str 
             "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "professor_name": name, "email": email, "status": status, "details": details,
         })
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def sender_address() -> str:
