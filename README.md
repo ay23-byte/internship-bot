@@ -33,7 +33,7 @@ Put your CV PDF in the project root as `Ayush_researh_cv.pdf`, or pass its locat
 python send_internship_emails.py
 ```
 
-The preview validates the CSV, checks for duplicate/previously sent addresses, requires a CV attachment, and blocks incomplete paper references.
+The preview validates the CSV, checks for duplicate/previously attempted addresses, requires a CV attachment, and blocks incomplete paper references. To preview just one recipient, add `--recipient professor@example.edu`.
 
 ## Generate .eml drafts
 
@@ -41,15 +41,19 @@ The preview validates the CSV, checks for duplicate/previously sent addresses, r
 python generate_eml_files.py
 ```
 
-Drafts are written to the ignored `eml_output/` directory. Review each one manually.
+Drafts are written to `eml_output/`, which is ignored for new files. Existing tracked drafts may be old: review their recipients and content before opening or sending them. Draft generation skips addresses in the sending log and the configured previously contacted addresses.
 
 ## Send only after reviewing
 
 ```powershell
-python send_internship_emails.py --send --confirm-send
+python send_internship_emails.py --recipient professor@example.edu --send --confirm-send
 ```
 
-Both flags are required for SMTP delivery. The sender uses Gmail SMTP over SSL (port 465) and reads credentials from the local `.env`. A CSV log records sent and failed attempts. Addresses already logged as sent are skipped on subsequent runs.
+Both flags and an exact `--recipient` from the CSV are required. Each run sends **at most one** email. Preview that recipient and review the message, address and attachment before sending. The sender uses Gmail SMTP over SSL (port 465) and reads credentials from the local `.env`.
+
+The local CSV log records a pending attempt before sending. All previously attempted addresses (including old failed attempts and uncertain deliveries) are blocked from automatic retry. If delivery is uncertain, check Gmail Sent Mail and reconcile the log manually only after confirming the message was not delivered. Keep and back up the same log across runs; using a different or lost log cannot prevent duplicates. The bot cannot detect messages sent outside this log.
+
+A lock next to the log prevents simultaneous senders using that log. If a crash leaves `email_send_log.csv.lock`, first ensure no sender is running, inspect the log and Gmail Sent Mail, then remove the lock directory manually. Do not use different log paths for concurrent sends.
 
 By default, Ryotaro Arita and Naoki Kawashima remain excluded because the previous script marked them as already contacted. Use `--include-previously-contacted` only if you have verified they should be contacted again.
 

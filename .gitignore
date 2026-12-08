@@ -9,6 +9,7 @@ venv/
 .coverage
 htmlcov/
 email_send_log.csv
+email_send_log.csv.lock/
 eml_output/
 output/
 Ayush_researh_cv.pdf

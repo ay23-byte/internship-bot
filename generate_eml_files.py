@@ -4,7 +4,10 @@ import argparse
 from email.generator import BytesGenerator
 from pathlib import Path
 
-from internship_bot import (DEFAULT_CSV, DEFAULT_CV, DEFAULT_OUTPUT, ContactValidationError, load_contacts, build_email)
+from internship_bot import (
+    DEFAULT_CSV, DEFAULT_CV, DEFAULT_LOG, DEFAULT_OUTPUT, ContactValidationError,
+    build_email, is_previously_contacted, load_contacts, read_sent_addresses,
+)
 
 
 def main() -> int:
@@ -12,6 +15,7 @@ def main() -> int:
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV)
     parser.add_argument("--cv", type=Path, default=DEFAULT_CV)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--log", type=Path, default=DEFAULT_LOG)
     parser.add_argument("--include-previously-contacted", action="store_true")
     args = parser.parse_args()
 
@@ -19,13 +23,14 @@ def main() -> int:
     args.output.mkdir(parents=True, exist_ok=True)
     rows = load_contacts(args.csv)
     generated = 0
-    previous = {"ryotaro.arita", "naoki.kawashima"}
+    attempted = read_sent_addresses(args.log)
 
     for row in rows:
         name = row["Professor Name"]
-        if not args.include_previously_contacted and any(
-            name.casefold().startswith(prefix) for prefix in previous
-        ):
+        if row["Email"].casefold() in attempted:
+            print(f"SKIP (already sent or delivery uncertain in log): {name}")
+            continue
+        if not args.include_previously_contacted and is_previously_contacted(row["Email"]):
             print(f"SKIP (configured as previously contacted): {name}")
             continue
         try:
