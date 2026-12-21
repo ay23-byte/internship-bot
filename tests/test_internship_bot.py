@@ -156,6 +156,15 @@ class SendingSafetyTests(unittest.TestCase):
             self.assertEqual(self.run_sender("--recipient", "other@example.edu"), 0)
             smtp.assert_not_called()
 
+    def test_send_flags_cannot_bypass_recipient_approval(self):
+        from unittest.mock import patch
+        with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
+            result = self.run_sender(
+                "--send", "--confirm-send", "--recipient", "other@example.edu"
+            )
+            self.assertEqual(result, 1)
+            smtp.assert_not_called()
+
     def test_requires_confirm_and_explicit_recipient(self):
         from unittest.mock import patch
         with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
