@@ -1,13 +1,14 @@
 # Internship Bot
 
-A small Python tool for preparing personalized undergraduate research-internship emails.
+A small Python tool for preparing individually tailored undergraduate research-internship emails.
 
-## Security first
+## Safety and recipient approval
 
-- **Never commit your Gmail App Password.** Store it only in a local `.env` file.
-- If an App Password was ever committed or exposed, revoke it in Google Account settings. Removing it from the latest file does not remove it from Git history.
-- Keep your CV PDF local; it is ignored by Git.
-- Review every generated email and recipient before sending. The tool does not send automatically.
+- **No recipient is eligible for a draft or send unless its CSV row explicitly says `outreach_status=approved`.**
+- The committed contact list is deliberately marked `review_required` because the repository cannot prove from stored data alone that each professor is currently the right recipient or that each address is still the correct official contact.
+- Before approving a row, manually verify the professor's current position, research group, research fit for your actual projects, and email address on the institution's official website. Do not approve a row based only on a matching keyword or a plausible-looking address.
+- Use `do_not_contact` for recipients who are irrelevant, have asked not to be contacted, or should otherwise be excluded.
+- Review each generated email and CV attachment. The sender never sends a batch.
 
 ## Setup (Windows PowerShell)
 
@@ -25,23 +26,33 @@ EMAIL_ADDRESS=your_gmail_address@gmail.com
 EMAIL_APP_PASSWORD=your_google_app_password
 ```
 
-Put your CV PDF in the project root as `Ayush_researh_cv.pdf`, or pass its location with `--cv`. Do not commit the PDF.
+Put your CV PDF in the project root as `Ayush_researh_cv.pdf`, or pass its location with `--cv`. Never commit the PDF or app password.
 
-## Preview emails (default; no messages are sent)
+## Approve a recipient
+
+Open `professor_contacts_enriched_verified.csv`. Change exactly one row's `outreach_status` from `review_required` to `approved` only after completing the manual official-source checks above. The allowed values are:
+
+- `review_required`: blocked; default for all current contacts.
+- `approved`: eligible for preview/draft and, after a separate explicit send command, one email.
+- `do_not_contact`: permanently blocked unless deliberately changed after review.
+
+The bot does not infer approval from research keywords. An unapproved row cannot be used to build an email.
+
+## Preview (no messages are sent)
 
 ```powershell
-python send_internship_emails.py
+python send_internship_emails.py --recipient professor@example.edu
 ```
 
-The preview validates the CSV, checks for duplicate/previously attempted addresses, requires a CV attachment, and blocks incomplete paper references. To preview just one recipient, add `--recipient professor@example.edu`.
+Preview one exact recipient at a time. Unapproved contacts are reported as blocked. The preview path does not open an SMTP connection.
 
-## Generate .eml drafts
+## Generate drafts
 
 ```powershell
 python generate_eml_files.py
 ```
 
-Drafts are written to `eml_output/`, which is ignored for new files. Existing tracked drafts may be old: review their recipients and content before opening or sending them. Draft generation skips addresses in the sending log and the configured previously contacted addresses.
+Only approved, eligible contacts can produce drafts. Generated `.eml` files are local artifacts and are ignored by Git. Do not share or send them without reviewing the address, research match, paper citation, wording and attachment.
 
 ## Send only after reviewing
 
@@ -49,27 +60,25 @@ Drafts are written to `eml_output/`, which is ignored for new files. Existing tr
 python send_internship_emails.py --recipient professor@example.edu --send --confirm-send
 ```
 
-Both flags and an exact `--recipient` from the CSV are required. Each run sends **at most one** email. Preview that recipient and review the message, address and attachment before sending. The sender uses Gmail SMTP over SSL (port 465) and reads credentials from the local `.env`.
+Both flags and one exact approved recipient from the CSV are required. Each run sends at most one email. The sender uses Gmail SMTP over SSL (port 465) and reads credentials from the local `.env`.
 
-The local CSV log records a pending attempt before sending. All previously attempted addresses (including old failed attempts and uncertain deliveries) are blocked from automatic retry. If delivery is uncertain, check Gmail Sent Mail and reconcile the log manually only after confirming the message was not delivered. Keep and back up the same log across runs; using a different or lost log cannot prevent duplicates. The bot cannot detect messages sent outside this log.
+The local CSV log records a pending attempt before sending. All previously attempted addresses (including failed attempts and uncertain deliveries) are blocked from automatic retry. If delivery is uncertain, check Gmail Sent Mail before manually reconciling the log. Keep and back up the same log across runs. A lock next to the log prevents simultaneous senders using that log.
 
-A lock next to the log prevents simultaneous senders using that log. If a crash leaves `email_send_log.csv.lock`, first ensure no sender is running, inspect the log and Gmail Sent Mail, then remove the lock directory manually. Do not use different log paths for concurrent sends.
+The historical exclusions for Ryotaro Arita and Naoki Kawashima remain in place. Do not use `--include-previously-contacted` unless you have personally verified that a new contact is appropriate.
 
-By default, Ryotaro Arita and Naoki Kawashima remain excluded because the previous script marked them as already contacted. Use `--include-previously-contacted` only if you have verified they should be contacted again.
+## How personalization works
 
-## CSV requirements
+The message references the selected paper and lab/group from the contact row and includes only one project selected from the stored research-focus category:
+- quantum magnetism, spin systems, many-body methods, Monte Carlo or tensor networks → transverse-field Ising exact-diagonalization project;
+- first-principles, DFT, electronic structure or computational materials → JARVIS-DFT materials project;
+- atomic-scale or quantum-mechanics focus → numerical quantum-mechanics project.
 
-The CSV is read with `utf-8-sig` to handle Excel's UTF-8 BOM. Required columns:
+If a research focus cannot be matched conservatively, the contact is blocked and remains subject to manual review. This is a drafting aid, not an independent verification of a professor's identity, current role, publication or email address.
 
-- `Professor Name`
-- `Email`
-- `research_focus`
-- `paper_to_reference`
-- `lab_or_group_name`
-- `why_this_professor`
+## Tests
 
-Replace placeholder paper instructions (for example, “choose a recent paper”) with an exact, verified title before sending.
+```powershell
+python -m unittest discover -s tests -v
+```
 
-## Important
-
-The first send should be a small, manually reviewed test to an address you control. Do not bulk-send unsolicited messages. Follow each institution's contact guidance and respect any request not to be contacted.
+All SMTP behavior in tests is mocked. Tests must never contact a real mail server or deliver real email.
