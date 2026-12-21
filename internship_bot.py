@@ -22,7 +22,7 @@ DEFAULT_LOG = ROOT / "email_send_log.csv"
 DEFAULT_OUTPUT = ROOT / "eml_output"
 REQUIRED_COLUMNS = {
     "Professor Name", "Email", "research_focus", "paper_to_reference",
-    "lab_or_group_name", "why_this_professor",
+    "lab_or_group_name", "why_this_professor", "outreach_status",
 }
 PLACEHOLDER_PATTERNS = (
     r"\bchoose\b", r"\bselect\b", r"\bconfirm\b", r"\bverify\b",
@@ -30,15 +30,17 @@ PLACEHOLDER_PATTERNS = (
 )
 LOG_FIELDS = ["timestamp_utc", "professor_name", "email", "status", "details"]
 DEFAULT_ALREADY_CONTACTED = {"ryotaro.arita", "kawashima"}
+APPROVED_STATUS = "approved"
+ALLOWED_OUTREACH_STATUSES = {"approved", "review_required", "do_not_contact"}
+
+
+class ContactValidationError(ValueError):
+    pass
 
 
 def is_previously_contacted(address: str) -> bool:
     """Match the historical exclusions against the email local-part."""
     return address.strip().casefold().rpartition("@")[0] in DEFAULT_ALREADY_CONTACTED
-
-
-class ContactValidationError(ValueError):
-    pass
 
 
 def load_contacts(csv_path: Path) -> list[dict[str, str]]:
@@ -71,6 +73,12 @@ def load_contacts(csv_path: Path) -> list[dict[str, str]]:
                     f"Row {line_number}: duplicate recipient address: {address}"
                 )
             seen.add(normalized)
+            status = row.get("outreach_status", "").casefold()
+            if status not in ALLOWED_OUTREACH_STATUSES:
+                raise ContactValidationError(
+                    f"Row {line_number}: invalid outreach_status for {name}; "
+                    f"use one of {', '.join(sorted(ALLOWED_OUTREACH_STATUSES))}."
+                )
             rows.append(row)
     if not rows:
         raise ContactValidationError("The contacts CSV contains no data rows.")
@@ -82,40 +90,82 @@ def has_placeholder(text: str) -> bool:
 
 
 def validate_contact_for_sending(row: dict[str, str]) -> None:
+    name = row.get("Professor Name", "Unknown")
+    status = row.get("outreach_status", "").strip().casefold()
+    if status != APPROVED_STATUS:
+        raise ContactValidationError(
+            f"{name}: recipient is not approved for outreach (status: {status or 'missing'}). "
+            "Verify research fit and the official contact address, then explicitly set "
+            "outreach_status=approved in the contacts CSV."
+        )
     paper = row.get("paper_to_reference", "")
     if not paper or has_placeholder(paper):
         raise ContactValidationError(
-            f"{row.get('Professor Name', 'Unknown')}: paper_to_reference is incomplete. "
+            f"{name}: paper_to_reference is incomplete. "
             "Add a verified paper title or remove the paper-specific claim before sending."
         )
     if not row.get("why_this_professor", "").strip():
-        raise ContactValidationError(
-            f"{row.get('Professor Name', 'Unknown')}: why_this_professor is empty."
+        raise ContactValidationError(f"{name}: why_this_professor is empty.")
+    if not row.get("research_focus", "").strip() or not row.get("lab_or_group_name", "").strip():
+        raise ContactValidationError(f"{name}: research focus and lab/group must be specified.")
+
+
+def matched_project(row: dict[str, str]) -> tuple[str, str, str]:
+    """Return one conservative, evidence-backed project match for this research area."""
+    focus = row.get("research_focus", "").casefold()
+    if any(term in focus for term in (
+        "quantum monte carlo", "tensor network", "quantum magnet", "spin",
+        "many-body", "many body", "quantum critical", "statistical mechanics",
+    )):
+        return (
+            "Transverse-field Ising model",
+            "implemented exact diagonalization to study energy spectra, energy gaps, "
+            "magnetization, and spin-spin correlations",
+            "computational quantum-spin and many-body methods",
         )
+    if any(term in focus for term in (
+        "first-principles", "first principles", "density-functional", "density functional",
+        "dft", "materials", "ferroelectric", "electronic structure", "superconduct",
+        "topological",
+    )):
+        return (
+            "Machine learning for quantum materials",
+            "analyzed 93,902 entries from the JARVIS-DFT dataset and trained a "
+            "Random Forest band-gap model (R² = 0.73)",
+            "computational materials and electronic-structure research",
+        )
+    if any(term in focus for term in ("atomic", "quantum mechanics", "localized states")):
+        return (
+            "Numerical quantum mechanics",
+            "developed finite-difference Schrödinger-equation solvers and studied "
+            "tunneling in double-well potentials",
+            "numerical quantum mechanics",
+        )
+    raise ContactValidationError(
+        f"{row.get('Professor Name', 'Unknown')}: research focus does not match a "
+        "documented project; keep this recipient in review_required until manually assessed."
+    )
 
 
 def build_email(row: dict[str, str], sender: str, cv_path: Path) -> EmailMessage:
     validate_contact_for_sending(row)
+    project_title, project_description, fit_area = matched_project(row)
     name = row["Professor Name"]
     email = row["Email"]
-    # Keep the salutation conservative for multi-part names and avoid guessing a title.
     last_name = name.split()[-1]
     paper = row["paper_to_reference"].strip().rstrip(". ")
-    why = row["why_this_professor"].strip().rstrip(". ")
-    subject = "Summer 2027 Undergraduate Research Internship – Computational Physics"
+    group = row["lab_or_group_name"].strip()
+    subject = "Summer 2027 Undergraduate Research Internship Inquiry"
 
     body = f"""Dear Professor {last_name},
 
-My name is Ayush Kumar Prajapati, and I am a B.Tech. student in Engineering Physics at the National Institute of Technology Hamirpur, India. I am writing to ask whether you might consider an undergraduate research intern in your group for Summer 2027.
+My name is Ayush Kumar Prajapati, and I am a B.Tech. student in Engineering Physics at the National Institute of Technology Hamirpur, India. I am writing to ask whether you might consider an undergraduate research intern in {group} for Summer 2027.
 
-My interests include computational condensed-matter physics, quantum many-body systems, quantum materials, and numerical methods. I was interested to read about your work on {paper}. {why}.
+I was particularly interested in your work, "{paper}". Your group's research connects with my interests in {fit_area}.
 
-My recent independent projects include:
-- Machine learning for quantum materials: analyzed 93,902 entries from the JARVIS-DFT dataset and trained a Random Forest band-gap model (R² = 0.73).
-- Transverse-field Ising model: implemented exact diagonalization to study energy spectra, gaps, magnetization, and spin correlations.
-- Numerical quantum mechanics: developed finite-difference Schrödinger-equation solvers and performed grid-convergence analysis, including simulations of tunneling in double-well potentials.
+My most relevant independent project is **{project_title}**: I {project_description}. I would be interested in learning whether this background could be useful for a suitable project in your group.
 
-I would appreciate the opportunity to contribute to a suitable project and learn from your group's research. I have attached my CV for context and would be glad to provide any further information.
+I would appreciate the opportunity to contribute and learn from your group's research. I have attached my CV for context and would be glad to provide any further information.
 
 Thank you for your time and consideration.
 
@@ -146,11 +196,7 @@ LinkedIn: https://linkedin.com/in/ayush-prajapati-63a993314/
 
 
 def read_sent_addresses(log_path: Path) -> set[str]:
-    """Block all attempted recipients, including ambiguous and historical failures.
-
-    A failed SMTP call or a crash can happen after delivery. Never retry these
-    automatically; reconciliation must be a deliberate manual action.
-    """
+    """Block all attempted recipients, including ambiguous and historical failures."""
     if not log_path.exists():
         return set()
     with log_path.open("r", newline="", encoding="utf-8-sig") as handle:

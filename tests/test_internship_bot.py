@@ -7,6 +7,7 @@ from internship_bot import (
     ContactValidationError,
     build_email,
     load_contacts,
+    matched_project,
     validate_contact_for_sending,
 )
 from send_internship_emails import get_plain_text_body, is_previously_contacted
@@ -14,10 +15,11 @@ from send_internship_emails import get_plain_text_body, is_previously_contacted
 VALID_ROW = {
     "Professor Name": "Test Professor",
     "Email": "professor@example.edu",
-    "research_focus": "computational condensed matter physics",
+    "research_focus": "computational condensed matter physics; quantum magnetism; spin systems",
     "paper_to_reference": "A verified example paper title (2024).",
     "lab_or_group_name": "Theory Group",
-    "why_this_professor": "Your work connects with my exact-diagonalization project.",
+    "why_this_professor": "The professor's research is relevant to my exact-diagonalization project.",
+    "outreach_status": "approved",
 }
 
 
@@ -44,7 +46,6 @@ class InternshipBotTests(unittest.TestCase):
             with self.assertRaisesRegex(ContactValidationError, "duplicate recipient"):
                 load_contacts(path)
 
-
     def test_rejects_address_with_multiple_header_recipients(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "contacts.csv"
@@ -57,19 +58,51 @@ class InternshipBotTests(unittest.TestCase):
         with self.assertRaisesRegex(ContactValidationError, "incomplete"):
             validate_contact_for_sending(row)
 
+    def test_blocks_recipient_without_explicit_approval(self):
+        for status in ("review_required", "do_not_contact", ""):
+            with self.subTest(status=status):
+                row = dict(VALID_ROW, outreach_status=status)
+                with self.assertRaisesRegex(ContactValidationError, "not approved"):
+                    validate_contact_for_sending(row)
+
+    def test_rejects_unknown_outreach_status_in_csv(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "contacts.csv"
+            self.write_csv(path, [dict(VALID_ROW, outreach_status="maybe")])
+            with self.assertRaisesRegex(ContactValidationError, "invalid outreach_status"):
+                load_contacts(path)
+
+    def test_research_focus_selects_only_a_relevant_project(self):
+        spin = matched_project(VALID_ROW)
+        self.assertEqual(spin[0], "Transverse-field Ising model")
+        materials = dict(VALID_ROW, research_focus="first-principles electronic structure and quantum materials")
+        self.assertEqual(matched_project(materials)[0], "Machine learning for quantum materials")
+        atomic = dict(VALID_ROW, research_focus="atomic-scale quantum mechanics")
+        self.assertEqual(matched_project(atomic)[0], "Numerical quantum mechanics")
+
+    def test_rejects_unmatched_research_focus(self):
+        row = dict(VALID_ROW, research_focus="experimental photonics and optics")
+        with self.assertRaisesRegex(ContactValidationError, "does not match"):
+            matched_project(row)
+
     def test_previously_contacted_matches_email_local_part(self):
         self.assertTrue(is_previously_contacted("ryotaro.arita@phys.s.u-tokyo.ac.jp"))
         self.assertTrue(is_previously_contacted("kawashima@issp.u-tokyo.ac.jp"))
         self.assertFalse(is_previously_contacted("other.person@example.edu"))
 
-    def test_multipart_preview_extracts_plain_text_body(self):
+    def test_email_is_personalized_to_group_paper_and_project(self):
         with tempfile.TemporaryDirectory() as directory:
             cv = Path(directory) / "cv.pdf"
             cv.write_bytes(b"%PDF-1.4 test")
-            message = build_email(VALID_ROW, "student@gmail.com", cv)
-            preview = get_plain_text_body(message)
-            self.assertIn("Dear Professor Professor", preview)
-            self.assertIn("Best regards", preview)
+            row = dict(VALID_ROW, lab_or_group_name="Quantum Theory Group")
+            message = build_email(row, "student@gmail.com", cv)
+            body = get_plain_text_body(message)
+            self.assertIn("Dear Professor Professor", body)
+            self.assertIn("Quantum Theory Group", body)
+            self.assertIn("A verified example paper title (2024)", body)
+            self.assertIn("Transverse-field Ising model", body)
+            self.assertNotIn("Machine learning for quantum materials", body)
+            self.assertTrue(message.is_multipart())
 
     def test_builds_message_with_cv_attachment(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -79,7 +112,6 @@ class InternshipBotTests(unittest.TestCase):
             self.assertEqual(message["To"], VALID_ROW["Email"])
             self.assertIn("Summer 2027", message["Subject"])
             self.assertTrue(message.is_multipart())
-            self.assertNotIn("2024)..", get_plain_text_body(message))
 
 
 class SendingSafetyTests(unittest.TestCase):
@@ -96,7 +128,8 @@ class SendingSafetyTests(unittest.TestCase):
             writer = csv.DictWriter(handle, fieldnames=list(VALID_ROW))
             writer.writeheader()
             writer.writerows([VALID_ROW, dict(VALID_ROW, **{
-                "Professor Name": "Other Professor", "Email": "other@example.edu"
+                "Professor Name": "Other Professor", "Email": "other@example.edu",
+                "outreach_status": "review_required"
             })])
         self.environment = patch.dict("os.environ", {
             "EMAIL_ADDRESS": "student@gmail.com", "EMAIL_APP_PASSWORD": "test-password"
@@ -117,6 +150,12 @@ class SendingSafetyTests(unittest.TestCase):
             self.assertEqual(self.run_sender(), 0)
             smtp.assert_not_called()
 
+    def test_preview_blocks_unapproved_recipients(self):
+        from unittest.mock import patch
+        with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
+            self.assertEqual(self.run_sender("--recipient", "other@example.edu"), 0)
+            smtp.assert_not_called()
+
     def test_requires_confirm_and_explicit_recipient(self):
         from unittest.mock import patch
         with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
@@ -126,7 +165,7 @@ class SendingSafetyTests(unittest.TestCase):
                     self.run_sender(*args)
             smtp.assert_not_called()
 
-    def test_send_one_then_block_duplicate(self):
+    def test_send_one_then_block_duplicate_with_mock_smtp_only(self):
         from unittest.mock import MagicMock, patch
         server = MagicMock()
         server.send_message.return_value = {}
@@ -141,7 +180,7 @@ class SendingSafetyTests(unittest.TestCase):
         with self.log.open() as handle:
             self.assertEqual([r["status"] for r in csv.DictReader(handle)], ["pending", "sent"])
 
-    def test_uncertain_delivery_cannot_be_retried(self):
+    def test_uncertain_delivery_cannot_be_retried_with_mock_smtp_only(self):
         from unittest.mock import MagicMock, patch
         server = MagicMock()
         server.send_message.side_effect = OSError("connection lost")
@@ -166,20 +205,21 @@ class SendingSafetyTests(unittest.TestCase):
         with self.assertRaises(ContactValidationError):
             read_sent_addresses(self.log)
 
-
-    def test_drafts_skip_previously_contacted_and_attempted(self):
+    def test_drafts_skip_unapproved_previously_contacted_and_attempted(self):
         import generate_eml_files
         from internship_bot import append_log
         from unittest.mock import patch
         with self.csv.open("a", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(VALID_ROW))
-            writer.writerow(dict(VALID_ROW, **{"Professor Name": "Naoki Kawashima", "Email": "kawashima@issp.u-tokyo.ac.jp"}))
+            writer.writerow(dict(VALID_ROW, **{
+                "Professor Name": "Naoki Kawashima", "Email": "kawashima@issp.u-tokyo.ac.jp"
+            }))
         append_log(self.log, "Test Professor", VALID_ROW["Email"], "sent")
         output = self.root / "drafts"
         with patch("sys.argv", ["drafts", "--csv", str(self.csv), "--cv", str(self.cv),
                                 "--log", str(self.log), "--output", str(output)]):
             self.assertEqual(generate_eml_files.main(), 0)
-        self.assertEqual([p.name for p in output.iterdir()], ["Other_Professor.eml"])
+        self.assertEqual(list(output.iterdir()), [])
 
     def test_lock_refuses_parallel_send(self):
         from internship_bot import sending_lock
