@@ -116,7 +116,6 @@ class InternshipBotTests(unittest.TestCase):
 
 class SendingSafetyTests(unittest.TestCase):
     def setUp(self):
-        from unittest.mock import patch
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -131,11 +130,6 @@ class SendingSafetyTests(unittest.TestCase):
                 "Professor Name": "Other Professor", "Email": "other@example.edu",
                 "outreach_status": "review_required"
             })])
-        self.environment = patch.dict("os.environ", {
-            "EMAIL_ADDRESS": "student@gmail.com", "EMAIL_APP_PASSWORD": "test-password"
-        })
-        self.environment.start()
-        self.addCleanup(self.environment.stop)
 
     def run_sender(self, *args):
         import send_internship_emails
@@ -144,63 +138,37 @@ class SendingSafetyTests(unittest.TestCase):
         with patch("sys.argv", argv):
             return send_internship_emails.main()
 
-    def test_preview_never_connects(self):
-        from unittest.mock import patch
-        with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
-            self.assertEqual(self.run_sender(), 0)
-            smtp.assert_not_called()
+    def test_preview_never_connects_or_sends(self):
+        self.assertEqual(self.run_sender(), 0)
+        self.assertFalse(self.log.exists())
 
     def test_preview_blocks_unapproved_recipients(self):
-        from unittest.mock import patch
-        with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
-            self.assertEqual(self.run_sender("--recipient", "other@example.edu"), 0)
-            smtp.assert_not_called()
+        self.assertEqual(self.run_sender("--recipient", "other@example.edu"), 0)
+        self.assertFalse(self.log.exists())
+
+    def test_send_flag_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            self.run_sender("--send")
+
+    def test_confirm_send_flag_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            self.run_sender("--confirm-send")
+
+    def test_send_with_confirm_and_recipient_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            self.run_sender(
+                "--send", "--confirm-send", "--recipient", VALID_ROW["Email"]
+            )
 
     def test_send_flags_cannot_bypass_recipient_approval(self):
-        from unittest.mock import patch
-        with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
-            result = self.run_sender(
+        with self.assertRaises(SystemExit):
+            self.run_sender(
                 "--send", "--confirm-send", "--recipient", "other@example.edu"
             )
-            self.assertEqual(result, 1)
-            smtp.assert_not_called()
 
-    def test_requires_confirm_and_explicit_recipient(self):
-        from unittest.mock import patch
-        with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
-            for args in [("--send",), ("--send", "--confirm-send"),
-                         ("--send", "--recipient", VALID_ROW["Email"])]:
-                with self.subTest(args=args), self.assertRaises(SystemExit):
-                    self.run_sender(*args)
-            smtp.assert_not_called()
-
-    def test_send_one_then_block_duplicate_with_mock_smtp_only(self):
-        from unittest.mock import MagicMock, patch
-        server = MagicMock()
-        server.send_message.return_value = {}
-        with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
-            smtp.return_value.__enter__.return_value = server
-            args = ("--send", "--confirm-send", "--recipient", VALID_ROW["Email"])
-            self.assertEqual(self.run_sender(*args), 0)
-            self.assertEqual(self.run_sender(*args), 1)
-            self.assertEqual(server.send_message.call_count, 1)
-            self.assertEqual(str(server.send_message.call_args.args[0]["To"]), VALID_ROW["Email"])
-            self.assertEqual(smtp.call_count, 1)
-        with self.log.open() as handle:
-            self.assertEqual([r["status"] for r in csv.DictReader(handle)], ["pending", "sent"])
-
-    def test_uncertain_delivery_cannot_be_retried_with_mock_smtp_only(self):
-        from unittest.mock import MagicMock, patch
-        server = MagicMock()
-        server.send_message.side_effect = OSError("connection lost")
-        with patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
-            smtp.return_value.__enter__.return_value = server
-            args = ("--send", "--confirm-send", "--recipient", VALID_ROW["Email"])
-            self.assertEqual(self.run_sender(*args), 1)
-            self.assertEqual(self.run_sender(*args), 1)
-            self.assertEqual(server.send_message.call_count, 1)
-        with self.log.open() as handle:
-            self.assertEqual([r["status"] for r in csv.DictReader(handle)], ["pending", "uncertain"])
+    def test_no_send_leaves_no_log_write(self):
+        self.run_sender("--recipient", VALID_ROW["Email"])
+        self.assertFalse(self.log.exists())
 
     def test_pending_and_old_failures_block_retry(self):
         from internship_bot import append_log, read_sent_addresses
@@ -230,13 +198,12 @@ class SendingSafetyTests(unittest.TestCase):
             self.assertEqual(generate_eml_files.main(), 0)
         self.assertEqual(list(output.iterdir()), [])
 
-    def test_lock_refuses_parallel_send(self):
+    def test_lock_refuses_parallel_access(self):
         from internship_bot import sending_lock
-        from unittest.mock import patch
-        with sending_lock(self.log), patch("send_internship_emails.smtplib.SMTP_SSL") as smtp:
+        with sending_lock(self.log):
             with self.assertRaisesRegex(RuntimeError, "locked"):
-                self.run_sender("--send", "--confirm-send", "--recipient", VALID_ROW["Email"])
-            smtp.assert_not_called()
+                with sending_lock(self.log):
+                    pass
 
 
 if __name__ == "__main__":

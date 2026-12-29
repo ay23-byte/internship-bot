@@ -54,15 +54,17 @@ python generate_eml_files.py
 
 Only approved, eligible contacts can produce drafts. Generated `.eml` files are local artifacts and are ignored by Git. Do not share or send them without reviewing the address, research match, paper citation, wording and attachment.
 
-## Send only after reviewing
+## Sending is disabled
+
+Email sending from this repository has been disabled and cannot be enabled.
+
+`send_internship_emails.py` only **previews** email content. It never opens an SMTP connection, never reads the app password, and never delivers a message. Any attempt to pass `--send` or `--confirm-send` exits with an error before any delivery code runs.
 
 ```powershell
-python send_internship_emails.py --recipient professor@example.edu --send --confirm-send
+python send_internship_emails.py --recipient professor@example.edu
 ```
 
-Both flags and one exact approved recipient from the CSV are required. Each run sends at most one email. The sender uses Gmail SMTP over SSL (port 465) and reads credentials from the local `.env`.
-
-The local CSV log records a pending attempt before sending. All previously attempted addresses (including failed attempts and uncertain deliveries) are blocked from automatic retry. If delivery is uncertain, check Gmail Sent Mail before manually reconciling the log. Keep and back up the same log across runs. A lock next to the log prevents simultaneous senders using that log.
+The credentials in `.env` (`EMAIL_APP_PASSWORD`) are no longer required or used for delivery. If you want to deliver the previewed content, do so through your own reviewed mail client — this tool will not do it for you.
 
 The historical exclusions for Ryotaro Arita and Naoki Kawashima remain in place. Do not use `--include-previously-contacted` unless you have personally verified that a new contact is appropriate.
 
