@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""Preview-only. Email sending from this repository is disabled and cannot be enabled."""
+"""Preview-only. Email sending from this repository is permanently disabled.
+
+There is no SMTP/send code in this repository and no way to re-enable it
+with a flag: --send/--confirm-send are rejected, and there is no bypass
+for permanently blocked recipients.
+"""
 from __future__ import annotations
 
 import argparse
 import os
-from contextlib import nullcontext
 from email.message import Message
 from pathlib import Path
 
 from internship_bot import (
     DEFAULT_CSV, DEFAULT_CV, DEFAULT_LOG, ContactValidationError,
-    build_email, is_previously_contacted, load_contacts, read_sent_addresses,
+    build_email, is_permanently_blocked, load_contacts, read_sent_addresses,
 )
 
 SENDING_DISABLED = (
-    "Email sending is disabled in this repository. This tool only previews; "
-    "it will never open an SMTP connection or deliver a message."
+    "Email sending is permanently disabled in this repository. This tool "
+    "only previews; it will never open an SMTP connection or deliver a message."
 )
 
 
@@ -28,7 +32,6 @@ def parse_args() -> argparse.Namespace:
     # Recognized only so the disabled path can report clearly; delivery is not possible.
     parser.add_argument("--send", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--confirm-send", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--include-previously-contacted", action="store_true")
     return parser.parse_args()
 
 
@@ -62,33 +65,32 @@ def main() -> int:
     attempted = read_sent_addresses(args.log)
     skipped = 0
     eligible = []
-    with nullcontext():
-        for row in rows:
-            address = row["Email"].strip()
-            name = row["Professor Name"]
-            if address.casefold() in attempted:
-                print(f"SKIP (already sent or delivery uncertain in log): {name} <{address}>")
-                skipped += 1
-                continue
-            if not args.include_previously_contacted and is_previously_contacted(address):
-                print(f"SKIP (configured as previously contacted): {name} <{address}>")
-                skipped += 1
-                continue
-            try:
-                message = build_email(row, sender, args.cv)
-            except (ContactValidationError, FileNotFoundError) as exc:
-                print(f"BLOCKED (contact or attachment needs correction): {exc}")
-                skipped += 1
-                continue
-            print(f"\n--- PREVIEW: {name} <{address}> ---")
-            print(f"Subject: {message['Subject']}")
-            print(get_plain_text_body(message))
-            names = attachment_names(message)
-            print("Attachments: " + (", ".join(names) if names else "None"))
-            eligible.append((row, message))
+    for row in rows:
+        address = row["Email"].strip()
+        name = row["Professor Name"]
+        if is_permanently_blocked(address):
+            print(f"PERMANENTLY BLOCKED: {name} <{address}>")
+            skipped += 1
+            continue
+        if address.casefold() in attempted:
+            print(f"SKIP (already sent or delivery uncertain in log): {name} <{address}>")
+            skipped += 1
+            continue
+        try:
+            message = build_email(row, sender, args.cv)
+        except (ContactValidationError, FileNotFoundError) as exc:
+            print(f"BLOCKED (contact or attachment needs correction): {exc}")
+            skipped += 1
+            continue
+        print(f"\n--- PREVIEW: {name} <{address}> ---")
+        print(f"Subject: {message['Subject']}")
+        print(get_plain_text_body(message))
+        names = attachment_names(message)
+        print("Attachments: " + (", ".join(names) if names else "None"))
+        eligible.append((row, message))
 
     print(f"\nDRY RUN ONLY: {len(eligible)} email(s) prepared; {skipped} skipped/blocked. "
-          "Email sending is disabled; nothing was sent.")
+          "Email sending is permanently disabled; nothing was sent.")
     return 0
 
 
