@@ -2,24 +2,14 @@
 from __future__ import annotations
 
 import csv
-from contextlib import contextmanager
-import os
 import re
-from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
-
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CSV = ROOT / "professor_contacts_enriched_verified.csv"
 DEFAULT_CV = ROOT / "Ayush_researh_cv.pdf"
 DEFAULT_LOG = ROOT / "email_send_log.csv"
-DEFAULT_OUTPUT = ROOT / "eml_output"
 REQUIRED_COLUMNS = {
     "Professor Name", "Email", "research_focus", "paper_to_reference",
     "lab_or_group_name", "why_this_professor", "outreach_status",
@@ -30,6 +20,22 @@ PLACEHOLDER_PATTERNS = (
 )
 LOG_FIELDS = ["timestamp_utc", "professor_name", "email", "status", "details"]
 DEFAULT_ALREADY_CONTACTED = {"ryotaro.arita", "kawashima"}
+# Permanently blocked recipients, enforced in code (validate_contact_for_sending
+# / build_email) rather than only in the CSV or scripts. Editing outreach_status
+# to "approved", passing CLI flags, or deleting the local send log cannot
+# override this list; only a deliberate change to this constant can. It covers
+# every contact in the shipped CSV: none of them is approved for outreach, so
+# any email to them is unwanted.
+PERMANENTLY_BLOCKED_EMAILS = frozenset({
+    "ryotaro.arita@phys.s.u-tokyo.ac.jp",
+    "kawashima@issp.u-tokyo.ac.jp",
+    "wistaria@phys.s.u-tokyo.ac.jp",
+    "andreas.heinrich@qns.science",
+    "mj.han@kaist.ac.kr",
+    "liushi@westlake.edu.cn",
+    "wucongjun@westlake.edu.cn",
+    "gsu@ucas.ac.cn",
+})
 APPROVED_STATUS = "approved"
 ALLOWED_OUTREACH_STATUSES = {"approved", "review_required", "do_not_contact"}
 
@@ -41,6 +47,17 @@ class ContactValidationError(ValueError):
 def is_previously_contacted(address: str) -> bool:
     """Match the historical exclusions against the email local-part."""
     return address.strip().casefold().rpartition("@")[0] in DEFAULT_ALREADY_CONTACTED
+
+
+def is_permanently_blocked(address: str) -> bool:
+    """True if this address must never be emailed by this tool.
+
+    Matches the full permanent blocklist, plus the historical local-part
+    exclusions so an alias address for an already-contacted person is
+    blocked too.
+    """
+    normalized = address.strip().casefold()
+    return normalized in PERMANENTLY_BLOCKED_EMAILS or is_previously_contacted(normalized)
 
 
 def load_contacts(csv_path: Path) -> list[dict[str, str]]:
@@ -57,6 +74,12 @@ def load_contacts(csv_path: Path) -> list[dict[str, str]]:
         rows = []
         seen = set()
         for line_number, raw in enumerate(reader, start=2):
+            if None in raw:
+                # Extra commas/unquoted fields would shift outreach_status
+                # into the wrong column; fail closed instead of guessing.
+                raise ContactValidationError(
+                    f"Row {line_number}: wrong number of fields; quote fields containing commas."
+                )
             row = {key: (value or "").strip() for key, value in raw.items() if key}
             name, address = row.get("Professor Name", ""), row.get("Email", "")
             if not name or not address:
@@ -91,6 +114,15 @@ def has_placeholder(text: str) -> bool:
 
 def validate_contact_for_sending(row: dict[str, str]) -> None:
     name = row.get("Professor Name", "Unknown")
+    address = row.get("Email", "").strip()
+    if is_permanently_blocked(address):
+        raise ContactValidationError(
+            f"{name} <{address}> is permanently blocked and can never be "
+            "emailed by this tool, even if outreach_status is changed to "
+            "approved in the CSV. Remove the address from "
+            "PERMANENTLY_BLOCKED_EMAILS in internship_bot.py only after "
+            "deliberate manual review."
+        )
     status = row.get("outreach_status", "").strip().casefold()
     if status != APPROVED_STATUS:
         raise ContactValidationError(
@@ -213,46 +245,3 @@ def read_sent_addresses(log_path: Path) -> set[str]:
             addresses.add(address)
         return addresses
 
-
-@contextmanager
-def sending_lock(log_path: Path):
-    """Serialize sends using the same log; fail closed if a lock remains."""
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = log_path.with_name(log_path.name + ".lock")
-    try:
-        lock_path.mkdir()
-    except FileExistsError:
-        raise RuntimeError(f"Sending is locked: {lock_path}. Check for a running sender before removing the lock.")
-    try:
-        yield
-    finally:
-        lock_path.rmdir()
-
-
-def append_log(log_path: Path, name: str, email: str, status: str, details: str = "") -> None:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    new_file = not log_path.exists()
-    with log_path.open("a", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=LOG_FIELDS)
-        if new_file:
-            writer.writeheader()
-        writer.writerow({
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "professor_name": name, "email": email, "status": status, "details": details,
-        })
-        handle.flush()
-        os.fsync(handle.fileno())
-
-
-def sender_address() -> str:
-    address = os.getenv("EMAIL_ADDRESS", "").strip()
-    if not address:
-        raise RuntimeError("EMAIL_ADDRESS is not set. Copy .env.example to .env and configure it.")
-    return address
-
-
-def app_password() -> str:
-    password = os.getenv("EMAIL_APP_PASSWORD", "").replace(" ", "").strip()
-    if not password:
-        raise RuntimeError("EMAIL_APP_PASSWORD is not set in your local .env file.")
-    return password

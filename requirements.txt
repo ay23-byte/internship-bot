@@ -1,1 +1,1 @@
-python-dotenv>=1.0.1
+# No third-party dependencies. The tool never reads credentials or sends email.

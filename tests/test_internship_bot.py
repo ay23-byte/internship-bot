@@ -4,13 +4,17 @@ import unittest
 from pathlib import Path
 
 from internship_bot import (
+    DEFAULT_CSV,
+    PERMANENTLY_BLOCKED_EMAILS,
     ContactValidationError,
     build_email,
+    is_permanently_blocked,
+    is_previously_contacted,
     load_contacts,
     matched_project,
     validate_contact_for_sending,
 )
-from send_internship_emails import get_plain_text_body, is_previously_contacted
+from send_internship_emails import get_plain_text_body
 
 VALID_ROW = {
     "Professor Name": "Test Professor",
@@ -90,6 +94,35 @@ class InternshipBotTests(unittest.TestCase):
         self.assertTrue(is_previously_contacted("kawashima@issp.u-tokyo.ac.jp"))
         self.assertFalse(is_previously_contacted("other.person@example.edu"))
 
+    def test_permanently_blocked_stays_blocked_when_approved(self):
+        for address in sorted(PERMANENTLY_BLOCKED_EMAILS):
+            with self.subTest(address=address):
+                row = dict(VALID_ROW, Email=address, outreach_status="approved")
+                self.assertTrue(is_permanently_blocked(address))
+                with self.assertRaisesRegex(ContactValidationError, "permanently blocked"):
+                    validate_contact_for_sending(row)
+        # An alias address for an already-contacted person is blocked too.
+        self.assertTrue(is_permanently_blocked("kawashima@somewhere-else.example"))
+
+    def test_shipped_csv_is_loadable_and_fully_blocked(self):
+        rows = load_contacts(DEFAULT_CSV)
+        self.assertEqual(len(rows), 8)
+        for row in rows:
+            with self.subTest(email=row["Email"]):
+                self.assertEqual(row["outreach_status"], "do_not_contact")
+                self.assertTrue(is_permanently_blocked(row["Email"]))
+                with self.assertRaisesRegex(ContactValidationError, "permanently blocked"):
+                    validate_contact_for_sending(dict(row, outreach_status="approved"))
+
+    def test_rejects_row_with_extra_unquoted_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "contacts.csv"
+            header = ",".join(VALID_ROW)
+            values = ",".join(VALID_ROW.values())
+            path.write_text(f"{header}\n{values},unexpected\n", encoding="utf-8")
+            with self.assertRaisesRegex(ContactValidationError, "wrong number of fields"):
+                load_contacts(path)
+
     def test_email_is_personalized_to_group_paper_and_project(self):
         with tempfile.TemporaryDirectory() as directory:
             cv = Path(directory) / "cv.pdf"
@@ -138,6 +171,30 @@ class SendingSafetyTests(unittest.TestCase):
         with patch("sys.argv", argv):
             return send_internship_emails.main()
 
+    def write_log(self, entries):
+        with self.log.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=[
+                "timestamp_utc", "professor_name", "email", "status", "details",
+            ])
+            writer.writeheader()
+            for name, email, status in entries:
+                writer.writerow({
+                    "timestamp_utc": "2026-01-01T00:00:00+00:00",
+                    "professor_name": name, "email": email, "status": status, "details": "",
+                })
+
+    def write_only_blocked_approved_csv(self):
+        blocked = dict(VALID_ROW, **{
+            "Professor Name": "Synge Todo",
+            "Email": "wistaria@phys.s.u-tokyo.ac.jp",
+            "outreach_status": "approved",
+        })
+        with self.csv.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(VALID_ROW))
+            writer.writeheader()
+            writer.writerow(blocked)
+        return blocked["Email"]
+
     def test_preview_never_connects_or_sends(self):
         self.assertEqual(self.run_sender(), 0)
         self.assertFalse(self.log.exists())
@@ -171,9 +228,11 @@ class SendingSafetyTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_pending_and_old_failures_block_retry(self):
-        from internship_bot import append_log, read_sent_addresses
-        append_log(self.log, "One", "one@example.edu", "pending")
-        append_log(self.log, "Two", "two@example.edu", "failed")
+        from internship_bot import read_sent_addresses
+        self.write_log([
+            ("One", "one@example.edu", "pending"),
+            ("Two", "two@example.edu", "failed"),
+        ])
         self.assertEqual(read_sent_addresses(self.log), {"one@example.edu", "two@example.edu"})
 
     def test_malformed_log_fails_closed(self):
@@ -182,28 +241,39 @@ class SendingSafetyTests(unittest.TestCase):
         with self.assertRaises(ContactValidationError):
             read_sent_addresses(self.log)
 
-    def test_drafts_skip_unapproved_previously_contacted_and_attempted(self):
-        import generate_eml_files
-        from internship_bot import append_log
-        from unittest.mock import patch
-        with self.csv.open("a", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(VALID_ROW))
-            writer.writerow(dict(VALID_ROW, **{
-                "Professor Name": "Naoki Kawashima", "Email": "kawashima@issp.u-tokyo.ac.jp"
-            }))
-        append_log(self.log, "Test Professor", VALID_ROW["Email"], "sent")
-        output = self.root / "drafts"
-        with patch("sys.argv", ["drafts", "--csv", str(self.csv), "--cv", str(self.cv),
-                                "--log", str(self.log), "--output", str(output)]):
-            self.assertEqual(generate_eml_files.main(), 0)
-        self.assertEqual(list(output.iterdir()), [])
+    def test_no_draft_file_generation_exists(self):
+        # Draft (.eml) generation was removed entirely: no script in the
+        # repository can write a sendable message file for anyone.
+        root = Path(__file__).resolve().parent.parent
+        self.assertFalse((root / "generate_eml_files.py").exists())
+        for filename in ("internship_bot.py", "send_internship_emails.py"):
+            source = (root / filename).read_text(encoding="utf-8")
+            self.assertNotIn("BytesGenerator", source, filename)
+            self.assertNotIn(".eml", source, filename)
 
-    def test_lock_refuses_parallel_access(self):
-        from internship_bot import sending_lock
-        with sending_lock(self.log):
-            with self.assertRaisesRegex(RuntimeError, "locked"):
-                with sending_lock(self.log):
-                    pass
+    def test_include_previously_contacted_flag_no_longer_exists(self):
+        with self.assertRaises(SystemExit):
+            self.run_sender("--include-previously-contacted")
+
+    def test_preview_reports_permanently_blocked_even_if_approved(self):
+        import contextlib
+        import io
+        blocked_email = self.write_only_blocked_approved_csv()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(self.run_sender("--recipient", blocked_email), 0)
+        self.assertIn("PERMANENTLY BLOCKED", output.getvalue())
+        self.assertFalse(self.log.exists())
+
+    def test_no_sending_scaffolding_remains(self):
+        import internship_bot
+        for name in ("app_password", "sending_lock", "append_log", "sender_address"):
+            self.assertFalse(hasattr(internship_bot, name), name)
+        root = Path(__file__).resolve().parent.parent
+        for filename in ("internship_bot.py", "send_internship_emails.py"):
+            source = (root / filename).read_text(encoding="utf-8")
+            self.assertNotIn("smtplib", source, filename)
+            self.assertNotIn("EMAIL_APP_PASSWORD", source, filename)
 
 
 if __name__ == "__main__":
